@@ -1,0 +1,134 @@
+# Demo: 2,66" BWRY (SES-imagotag V300 2.6 BWRY, Pervasive E2266QS0F9) mit
+# ESPHome, experimentell. Vier Farben: Schwarz, Weiss, Rot und Gelb. Flexkabel rechts.
+# Board: Waveshare e-Paper ESP32 Driver Board. Fuer das Seengreat ESP32-C6
+# die Pins unten tauschen (siehe doc/boards.md).
+#
+# Zeigt alle vier Farben, einen QR-Code zum Projekt und Laufzeit/Bildzaehler.
+# Ein Refresh dauert ca. 23 s, danach kommt on_refresh_done. Waehrenddessen
+# bleiben WLAN und API erreichbar.
+# Gelbe Schrift auf Weiss ist kaum lesbar: Gelb fuer Flaechen und fuer Schrift
+# auf Schwarz.
+
+substitutions:
+  name: ses-epaper-266y
+  model: 2.66in-bwry
+
+esphome:
+  name: ${name}
+
+esp32:
+  board: esp32dev
+
+external_components:
+  - source: github://DocBigs-Lab/ses-imagotag-bwr-epaper
+    components: [ses_epaper]
+
+logger:
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+
+api:
+ota:
+  - platform: esphome
+
+font:
+  - file: "gfonts://Roboto@700"
+    id: f_titel
+    size: 17
+    glyphs: ' !"%()+,-./0123456789:·°ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzÄÖÜäöüß×'
+  - file: "gfonts://Roboto"
+    id: f_klein
+    size: 12
+    glyphs: ' !"%()+,-./0123456789:·°ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzÄÖÜäöüß×'
+  - file: "gfonts://Roboto@900"
+    id: f_gross
+    size: 30
+    glyphs: 'EHPSemo'
+
+qr_code:
+  - id: repo_qr
+    value: https://github.com/DocBigs-Lab/ses-imagotag-bwr-epaper
+    ecc: LOW
+
+# Farben: hell = weiss, dunkel = schwarz, ueberwiegend rot = rot,
+# Rot und Gruen hell bei dunklem Blau = gelb.
+color:
+  - id: schwarz
+    hex: "000000"
+  - id: rot
+    hex: "FF0000"
+  - id: gelb
+    hex: "FFFF00"
+  - id: weiss
+    hex: "FFFFFF"
+
+display:
+  - platform: ses_epaper
+    id: epaper
+    model: ${model}
+    clk_pin: GPIO13
+    mosi_pin: GPIO14
+    cs_pin: GPIO15
+    dc_pin: GPIO27
+    reset_pin: GPIO26
+    busy_pin: GPIO25
+    # Seengreat ohne R2: interner Pull-up an BUSY
+    # busy_pin:
+    #   number: GPIO2
+    #   mode:
+    #     input: true
+    #     pullup: true
+    rotation: 0
+    temperature: 25   # 0 bis 50 Grad C
+    update_interval: 15min
+    lambda: |-
+      // 296 x 152, Masse fest fuer dieses Panel
+      const int W = it.get_width(), H = it.get_height();
+      const int m = 6;                    // Rand
+      const int kopf = 26;                // Titelleiste
+      const int fuss = 18;                // Fusszeile
+      static int bild = 0;
+      bild++;
+
+      // ---- Titelleiste rot, darunter ein gelber Streifen ----
+      it.filled_rectangle(0, 0, W, kopf, id(rot));
+      it.filled_rectangle(0, kopf, W, 3, id(gelb));
+      it.print(m, kopf / 2, id(f_titel), id(weiss), TextAlign::CENTER_LEFT, "SES-imagotag 2,66\" BWRY");
+      it.printf(W - m, kopf / 2, id(f_klein), id(weiss), TextAlign::CENTER_RIGHT, "%d × %d", W, H);
+
+      // ---- QR-Code rechts, links Text und Farbfelder ----
+      const int qr = id(repo_qr)->get_size() * 2;
+      const int qx = W - m - qr, qy = kopf + 8;
+      it.qr_code(qx, qy, id(repo_qr), id(schwarz), 2);
+      it.print(qx + qr / 2, qy + qr + 2, id(f_klein), id(schwarz), TextAlign::TOP_CENTER, "GitHub");
+
+      const int lw = qx - 2 * m;          // Breite links
+      it.print(m, kopf + 22, id(f_gross), id(rot), TextAlign::CENTER_LEFT, "ESPHome");
+      it.print(m, kopf + 44, id(f_klein), id(schwarz), TextAlign::CENTER_LEFT, "auf einem Preisschild");
+
+      // Vier Farbfelder, Weiss mit Rahmen
+      const char *namen[] = {"Schwarz", "Rot", "Gelb", "Weiß"};
+      const int gap = 4, fw = (lw - 3 * gap) / 4, fh = 24, fy = kopf + 56;
+      for (int i = 0; i < 4; i++) {
+        const int fx = m + i * (fw + gap);
+        if (i == 0)
+          it.filled_rectangle(fx, fy, fw, fh, id(schwarz));
+        else if (i == 1)
+          it.filled_rectangle(fx, fy, fw, fh, id(rot));
+        else if (i == 2)
+          it.filled_rectangle(fx, fy, fw, fh, id(gelb));
+        else
+          it.rectangle(fx, fy, fw, fh, id(schwarz));
+        it.print(fx + fw / 2, fy + fh + 1, id(f_klein), id(schwarz), TextAlign::TOP_CENTER, namen[i]);
+      }
+
+      // ---- Fusszeile schwarz, Schrift gelb ----
+      it.filled_rectangle(0, H - fuss, W, fuss, id(schwarz));
+      it.printf(m, H - fuss / 2, id(f_klein), id(gelb), TextAlign::CENTER_LEFT,
+                "Laufzeit %u min · Bild Nr. %d", (unsigned) (millis() / 60000), bild);
+    on_refresh_done:
+      - logger.log:
+          format: "Refresh fertig (ok=%d)"
+          args: [ok]
